@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>a cong zhizuo</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #000000;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      background: #000000;
+    }
+
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #glCanvas {
+      z-index: 1;
+    }
+
+    .caption {
+      position: absolute;
+      z-index: 2;
+      left: max(28px, 3.2vw);
+      top: 33.3vh;
+      color: #ffffff;
+      font-family: "Monotype Corsiva", "Snell Roundhand", "Apple Chancery", "Palatino Linotype", "Book Antiqua", Georgia, cursive, serif;
+      font-style: italic;
+      font-weight: 400;
+      font-size: clamp(28px, 3.1vw, 46px);
+      line-height: 1.2;
+      letter-spacing: 0.03em;
+      text-shadow: 0 0 16px rgba(255, 205, 235, 0.45), 0 0 4px rgba(255, 255, 255, 0.35);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    #snowCanvas {
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    @media (max-aspect-ratio: 4/5) {
+      .caption {
+        left: max(22px, 6.5vw);
+        top: max(54px, 11.5dvh);
+        font-size: clamp(26px, 7.2vw, 38px);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="glCanvas"></canvas>
+    <div class="caption">a cong zhizuo</div>
+    <canvas id="snowCanvas"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // ================== 原版 tree.py 全局参数 ==================
+      const TREE_POINTS   = 50000;
+      const GROUND_POINTS = 4000;
+      const STAR_POINTS   = 1200;
+      const HEART_POINTS  = 1000;
+      const SNOW2D_POINTS = 10;
+      const TOTAL_POINTS  = TREE_POINTS + GROUND_POINTS + STAR_POINTS + HEART_POINTS;
+
+      const CAM_DIST    = 13.0;
+      const CAM_HEIGHT  = 6.0;
+      const PITCH       = -0.25;
+      const TREE_HEIGHT = 12.0;
+      const TAU         = Math.PI * 2.0;
+
+      function randUniform(min, max) {
+        return min + Math.random() * (max - min);
+      }
+
+      function randInt(min, max) {
+        return Math.floor(min + Math.random() * (max - min + 1));
+      }
+
+      function randGauss(mean, std) {
+        let u = 0, v = 0;
+        while (u === 0) u = Math.random();
+        while (v === 0) v = Math.random();
+        const z = Math.sqrt(-2.0 * Math.log(u)) * Math.cos(TAU * v);
+        return mean + z * std;
+      }
+
+      function clamp(val, min, max) {
+        return val < min ? min : (val > max ? max : val);
+      }
+
+      // ================== 生成 3D 粒子数据（1:1 复刻 tree.py） ==================
+      const positions = new Float32Array(TOTAL_POINTS * 3);
+      const colors    = new Uint8Array(TOTAL_POINTS * 3);
+      let cursor = 0;
+
+      function pushPoint(x, y, z, r, g, b) {
+        const i = cursor * 3;
+        positions[i]     = x;
+        positions[i + 1] = y;
+        positions[i + 2] = z;
+        colors[i]        = r;
+        colors[i + 1]    = g;
+        colors[i + 2]    = b;
+        cursor++;
+      }
+
+      // 1. 生成圣诞树 (70% 螺旋灯带 + 30% 随机填充)
+      (function genTreePoints() {
+        const loops = 9;
+        const spiralN = Math.floor(TREE_POINTS * 0.7);
+
+        for (let i = 0; i < spiralN; i++) {
+          const u = Math.random();
+          const h = Math.pow(u, 1.6);
+          const y = TREE_HEIGHT * h + 0.2;
+
+          let baseR = Math.pow(1.0 - h, 1.1) * 3.2;
+          const branchWave = Math.max(0.0, Math.sin((h * 5.8 + 0.15) * TAU));
+          const branchFactor = 1.0 + 0.65 * branchWave;
+          baseR *= branchFactor;
+
+          const t = u * loops * TAU;
+          const angle = t + randUniform(-0.22, 0.22);
+          const r = baseR * randUniform(0.85, 1.08);
+
+          const x = Math.cos(angle) * r;
+          const z = Math.sin(angle) * r;
+
+          const midBoost = Math.max(0.15, 1.0 - Math.abs(h - 0.55) * 1.5);
+          const baseG = 155 + Math.trunc(90 * midBoost);
+          const baseB = 185 + Math.trunc(70 * midBoost);
+
+          let cr = 255;
+          let cg = clamp(baseG + randInt(-15, 20), 0, 255);
+          let cb = clamp(baseB + randInt(-15, 35), 0, 255);
+
+          if (Math.random() < 0.08) {
+            cr = 255;
+            cg = 255 - randInt(0, 35);
+            cb = clamp(230 + randInt(0, 25), 0, 255);
+          }
+
+          pushPoint(x, y, z, cr, cg, cb);
+        }
+
+        const fillN = TREE_POINTS - spiralN;
+        for (let i = 0; i < fillN; i++) {
+          const h = Math.pow(Math.random(), 1.9);
+          const y = TREE_HEIGHT * h + 0.2 + randUniform(-0.08, 0.08);
+
+          let baseR = Math.pow(1.0 - h, 1.1) * 4.3;
+          const branchWave = Math.max(0.0, Math.sin((h * 5.8 + 0.15) * TAU));
+          const branchFactor = 1.0 + 0.65 * branchWave;
+          baseR *= branchFactor;
+
+          const r = baseR * Math.sqrt(Math.random());
+          const angle = Math.random() * TAU;
+
+          const x = Math.cos(angle) * r + randUniform(-0.08, 0.08);
+          const z = Math.sin(angle) * r + randUniform(-0.08, 0.08);
+
+          const cg = randInt(165, 225);
+          const cb = randInt(190, 250);
+          pushPoint(x, y, z, 255, cg, cb);
+        }
+      })();
+
+      // 2. 地面光环（法阵盘子）
+      (function genGroundPoints() {
+        const rings = [4.6, 6.0, 7.4, 8.8, 10.2, 11.4];
+        for (let i = 0; i < GROUND_POINTS; i++) {
+          const ring = rings[Math.floor(Math.random() * rings.length)];
+          const r = randGauss(ring, 0.3);
+          const theta = Math.random() * TAU;
+          const x = Math.cos(theta) * r;
+          const z = Math.sin(theta) * r;
+          const y = -0.25;
+          const c = Math.random() < 0.15 ? randInt(235, 255) : randInt(190, 235);
+          pushPoint(x, y, z, c, c, 255);
+        }
+      })();
+
+      // 3. 空中 3D 小亮点（随场景旋转）
+      (function genStarPoints() {
+        for (let i = 0; i < STAR_POINTS; i++) {
+          const x = randUniform(-18.0, 18.0);
+          const z = randUniform(-18.0, 18.0);
+          const y = randUniform(3.0, 18.0);
+          const base = randInt(215, 255);
+          pushPoint(x, y, z, base, base, 255);
+        }
+      })();
+
+      // 4. 树顶 3D 爱心
+      (function genHeartPoints() {
+        const scale = 0.9;
+        const topY = TREE_HEIGHT + 0.05;
+        let count = 0;
+        while (count < HEART_POINTS) {
+          const x = randUniform(-1.3, 1.3);
+          const y = randUniform(-1.4, 1.4);
+          const a = x * x + y * y - 1.0;
+          const f = a * a * a - x * x * (y * y * y);
+          if (f <= 0.0) {
+            const wx = x * scale * 0.8;
+            const wy = topY + (y + 1.0) * scale * 0.5;
+            const wz = randUniform(-0.18, 0.18);
+
+            const dist = Math.hypot(x, y);
+            const factor = Math.max(0.35, 1.15 - 0.5 * dist);
+            const cg = clamp(Math.trunc(130 * factor + 80), 120, 255);
+            const cb = clamp(Math.trunc(190 * factor + 70), 120, 255);
+
+            pushPoint(wx, wy, wz, 255, cg, cb);
+            count++;
+          }
+        }
+      })();
+
+      // ================== 视口尺寸与自适应相机投影参数 ==================
+      const glCanvas   = document.getElementById("glCanvas");
+      const snowCanvas = document.getElementById("snowCanvas");
+      const snowCtx    = snowCanvas.getContext("2d");
+
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+      let dpr   = Math.min(window.devicePixelRatio || 1, 2.5);
+      let focal = 567.0;
+      let centerX = viewW * 0.5;
+      let centerY = viewH * 0.5;
+
+      function updateMetrics() {
+        viewW = Math.max(1, window.innerWidth);
+        viewH = Math.max(1, window.innerHeight);
+        dpr   = Math.min(window.devicePixelRatio || 1, 2.5);
+
+        glCanvas.width    = Math.round(viewW * dpr);
+        glCanvas.height   = Math.round(viewH * dpr);
+        snowCanvas.width  = Math.round(viewW * dpr);
+        snowCanvas.height = Math.round(viewH * dpr);
+
+        const isPortrait = (viewW / viewH) <= 0.8;
+        focal   = Math.min(viewH * 0.63, viewW * 0.90);
+        centerX = viewW * 0.5;
+        centerY = isPortrait ? viewH * 0.545 : viewH * 0.5;
+      }
+
+      // ================== WebGL 初始化（含 2D 降级保底） ==================
+      const gl = glCanvas.getContext("webgl", {
+        alpha: false,
+        antialias: true,
+        depth: true,
+        powerPreference: "high-performance"
+      }) || glCanvas.getContext("experimental-webgl");
+
+      let program = null;
+      let uAngleLoc, uFocalLoc, uCenterLoc, uViewLoc, uDprLoc;
+      let fallbackCtx = null;
+
+      if (gl) {
+        const vsSource = `
+          attribute vec3 aPos;
+          attribute vec3 aColor;
+
+          uniform float uAngle;
+          uniform float uFocal;
+          uniform vec2  uCenter;
+          uniform vec2  uView;
+          uniform float uDpr;
+
+          varying vec3 vColor;
+
+          const float CAM_DIST   = 13.0;
+          const float CAM_HEIGHT = 6.0;
+          const float PITCH      = -0.25;
+
+          void main() {
+            float cosA = cos(uAngle);
+            float sinA = sin(uAngle);
+            float xz = aPos.x * cosA - aPos.z * sinA;
+            float zz = aPos.x * sinA + aPos.z * cosA;
+
+            float cosP = cos(PITCH);
+            float sinP = sin(PITCH);
+            float yp = aPos.y * cosP - zz * sinP;
+            float zp = aPos.y * sinP + zz * cosP;
+
+            zp = zp + CAM_DIST;
+            yp = yp - CAM_HEIGHT;
+
+            if (zp <= 0.1 || zp >= 65.0) {
+              gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+              gl_PointSize = 0.0;
+              vColor = vec3(0.0);
+              return;
+            }
+
+            float f  = uFocal / zp;
+            float sx = uCenter.x + xz * f;
+            float sy = uCenter.y - yp * f;
+
+            float ndcX = (sx / uView.x) * 2.0 - 1.0;
+            float ndcY = 1.0 - (sy / uView.y) * 2.0;
+            float ndcZ = ((zp - 0.1) / 64.9) * 2.0 - 1.0;
+
+            gl_Position = vec4(ndcX, ndcY, ndcZ, 1.0);
+
+            float radius900 = max(1.0, 3.6 - zp * 0.13);
+            float scaleRatio = uFocal / 567.0;
+            gl_PointSize = max(1.7 * uDpr, radius900 * 2.0 * scaleRatio * uDpr);
+
+            vColor = aColor;
+          }
+        `;
+
+        const fsSource = `
+          precision mediump float;
+          varying vec3 vColor;
+
+          void main() {
+            vec2 d = gl_PointCoord - vec2(0.5);
+            if (dot(d, d) > 0.25) {
+              discard;
+            }
+            gl_FragColor = vec4(vColor, 1.0);
+          }
+        `;
+
+        function compileShader(type, src) {
+          const sh = gl.createShader(type);
+          gl.shaderSource(sh, src);
+          gl.compileShader(sh);
+          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+            gl.deleteShader(sh);
+            return null;
+          }
+          return sh;
+        }
+
+        const vs = compileShader(gl.VERTEX_SHADER, vsSource);
+        const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
+        if (vs && fs) {
+          program = gl.createProgram();
+          gl.attachShader(program, vs);
+          gl.attachShader(program, fs);
+          gl.linkProgram(program);
+
+          if (gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            gl.useProgram(program);
+
+            const posBuf = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+            const aPosLoc = gl.getAttribLocation(program, "aPos");
+            gl.enableVertexAttribArray(aPosLoc);
+            gl.vertexAttribPointer(aPosLoc, 3, gl.FLOAT, false, 0, 0);
+
+            const colBuf = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, colBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, colors, gl.STATIC_DRAW);
+            const aColLoc = gl.getAttribLocation(program, "aColor");
+            gl.enableVertexAttribArray(aColLoc);
+            gl.vertexAttribPointer(aColLoc, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+
+            uAngleLoc  = gl.getUniformLocation(program, "uAngle");
+            uFocalLoc  = gl.getUniformLocation(program, "uFocal");
+            uCenterLoc = gl.getUniformLocation(program, "uCenter");
+            uViewLoc   = gl.getUniformLocation(program, "uView");
+            uDprLoc    = gl.getUniformLocation(program, "uDpr");
+
+            gl.enable(gl.DEPTH_TEST);
+            gl.depthFunc(gl.LEQUAL);
+            gl.clearColor(0.0, 0.0, 0.0, 1.0);
+          } else {
+            program = null;
+          }
+        }
+      }
+
+      if (!program) {
+        fallbackCtx = glCanvas.getContext("2d");
+      }
+
+      // ================== 前景 2D 柔光大雪花（1:1 复刻 tree.py） ==================
+      updateMetrics();
+      window.addEventListener("resize", updateMetrics);
+
+      const flakes = [];
+      function makeFlake(initialSpread) {
+        const sizeScale = clamp(Math.min(viewW, viewH) / 900.0, 0.55, 1.25);
+        const x = randUniform(0, viewW);
+        const y = initialSpread ? randUniform(-80, viewH * 0.85) : randUniform(-80, -10);
+        const radius = randUniform(10.0, 16.0) * sizeScale;
+        const speed  = randUniform(30.0, 45.0) * (viewH / 900.0);
+        const travel = viewH + 80 - y;
+        const life   = travel / Math.max(8.0, speed);
+        return { x, y, radius, speed, life, maxLife: life };
+      }
+
+      for (let i = 0; i < SNOW2D_POINTS; i++) {
+        flakes.push(makeFlake(true));
+      }
+
+      function updateAndDrawSnow(dt) {
+        snowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        snowCtx.clearRect(0, 0, viewW, viewH);
+
+        for (let i = 0; i < flakes.length; i++) {
+          const f = flakes[i];
+          f.y += f.speed * dt;
+          f.life -= dt;
+          if (f.life <= 0 || f.y > viewH + 50 || f.x > viewW + 60) {
+            flakes[i] = makeFlake(false);
+            continue;
+          }
+
+          if (f.maxLife <= 0) continue;
+          const phase = f.life / f.maxLife;
+          const alphaNorm = clamp(phase > 0.3 ? 1.0 : (phase / 0.3), 0.0, 1.0);
+
+          const layers = [
+            [1.30, alphaNorm / 20.0],
+            [1.00, alphaNorm / 12.0],
+            [0.75, alphaNorm / 6.0],
+            [0.55, alphaNorm / 3.0],
+            [0.45, alphaNorm]
+          ];
+
+          for (let k = 0; k < layers.length; k++) {
+            const rad = Math.max(1.0, f.radius * layers[k][0]);
+            const a   = layers[k][1];
+            if (a > 0.003) {
+              snowCtx.beginPath();
+              snowCtx.arc(f.x, f.y, rad, 0, TAU);
+              snowCtx.fillStyle = "rgba(255, 255, 255, " + a.toFixed(4) + ")";
+              snowCtx.fill();
+            }
+          }
+        }
+      }
+
+      // ================== 触屏/鼠标滑动微交互（松手恢复匀速旋转） ==================
+      let angle = 0.0;
+      let isDragging = false;
+      let lastPointerX = 0;
+
+      window.addEventListener("pointerdown", function (e) {
+        isDragging = true;
+        lastPointerX = e.clientX;
+      }, { passive: true });
+
+      window.addEventListener("pointermove", function (e) {
+        if (!isDragging) return;
+        const dx = e.clientX - lastPointerX;
+        lastPointerX = e.clientX;
+        angle += dx * 0.006;
+      }, { passive: true });
+
+      function endDrag() {
+        isDragging = false;
+      }
+      window.addEventListener("pointerup", endDrag, { passive: true });
+      window.addEventListener("pointercancel", endDrag, { passive: true });
+
+      // ================== 2D 降级渲染（仅在无 WebGL 环境下启用） ==================
+      function renderFallback2D() {
+        fallbackCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        fallbackCtx.fillStyle = "#000000";
+        fallbackCtx.fillRect(0, 0, viewW, viewH);
+
+        const cosA = Math.cos(angle);
+        const sinA = Math.sin(angle);
+        const cosP = Math.cos(PITCH);
+        const sinP = Math.sin(PITCH);
+        const stride = 4; // 降级模式下抽样以保流畅
+        const drawList = [];
+
+        for (let idx = 0; idx < TOTAL_POINTS; idx += stride) {
+          const i = idx * 3;
+          const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+          const xz = x * cosA - z * sinA;
+          const zz = x * sinA + z * cosA;
+          const yp = y * cosP - zz * sinP - CAM_HEIGHT;
+          const zp = y * sinP + zz * cosP + CAM_DIST;
+          if (zp <= 0.1) continue;
+          const f = focal / zp;
+          const sx = centerX + xz * f;
+          const sy = centerY - yp * f;
+          if (sx >= 0 && sx < viewW && sy >= 0 && sy < viewH) {
+            const size = Math.max(1, (3.6 - zp * 0.13) * (focal / 567.0));
+            drawList.push({ zp, sx, sy, size, i });
+          }
+        }
+
+        drawList.sort(function (a, b) { return b.zp - a.zp; });
+        for (let k = 0; k < drawList.length; k++) {
+          const item = drawList[k];
+          const ci = item.i;
+          fallbackCtx.fillStyle = "rgb(" + colors[ci] + "," + colors[ci + 1] + "," + colors[ci + 2] + ")";
+          fallbackCtx.beginPath();
+          fallbackCtx.arc(item.sx, item.sy, item.size, 0, TAU);
+          fallbackCtx.fill();
+        }
+      }
+
+      // ================== 主动画循环（对应 tree.py 60fps angle += 0.0045） ==================
+      let lastTime = performance.now();
+
+      function animate(now) {
+        const dt = Math.min(0.1, Math.max(0.0, (now - lastTime) / 1000.0));
+        lastTime = now;
+
+        if (program && gl) {
+          gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          gl.uniform1f(uAngleLoc, angle);
+          gl.uniform1f(uFocalLoc, focal);
+          gl.uniform2f(uCenterLoc, centerX, centerY);
+          gl.uniform2f(uViewLoc, viewW, viewH);
+          gl.uniform1f(uDprLoc, dpr);
+          gl.drawArrays(gl.POINTS, 0, TOTAL_POINTS);
+        } else if (fallbackCtx) {
+          renderFallback2D();
+        }
+
+        updateAndDrawSnow(dt);
+
+        if (!isDragging) {
+          angle += 0.27 * dt; // 0.0045 * 60fps = 0.27 rad/s
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
